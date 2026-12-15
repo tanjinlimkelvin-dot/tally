@@ -1,5 +1,6 @@
-// Authored 24px line icons, one stroke weight (set in CSS). Emoji appear only where the user picked one for his own category.
+// Authored 24px line icons, one stroke weight (set in CSS). Emoji appear only where the user picked one for their own category.
 const P = {
+  sort: '<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   spark: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
   send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/>',

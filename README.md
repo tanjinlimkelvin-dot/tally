@@ -7,6 +7,9 @@ No Mini PC, Tailscale, Hermes, bank login, AI service or Apple developer members
 ## Included
 
 - Manual expense entry, custom numeric keypad, merchant/category memory, search and monthly statistics.
+- iOS-style Overview / Activity / Stats with a two-column desktop layout; tap a day in the chart to drill into it.
+- Activity filters that stack: search, month or year, source, category chips, sort (newest, oldest, largest, smallest, merchant).
+- Auto / Light / Dark appearance (top right; Auto follows the phone).
 - Custom categories and emoji, reorder, “Count in totals” switch, total/category budgets.
 - Apple Pay tap capture and Touch 'n Go (TNG) notification capture out of the box (extensible to any custom notification or bank via AI agent prompt).
 - Missing amount/foreign currency review, possible duplicates with explicit merge, ignored non-payment passes.

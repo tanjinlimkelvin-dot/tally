@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real browser contract test against a local Wrangler worker. Never uses Jin's ledger.
+"""Real browser contract test against a local Wrangler worker. Never point it at a real ledger.
 Start worker with SETUP_TOKEN_HASH for QA_SETUP_TOKEN, migrate local D1 first.
 """
 import json,os,time,uuid
@@ -67,12 +67,12 @@ with sync_playwright() as p:
     # Token is shown once and can be hidden; guide source fields are findable.
     page.goto(BASE+'/#settings');page.wait_for_timeout(650);page.fill('#token-label','My phone');page.click('[data-action="token-create"]');page.wait_for_selector('.secret-once')
     check('Bearer ' in page.inner_text('.secret-once'),'Missing once-only key');page.click('[data-action="token-hide"]');check(not page.locator('.secret-once').count(),'Key failed to hide')
-    page.goto(BASE+'/#setup');page.wait_for_timeout(400);check('Card or Pass' in page.inner_text('#view') and 'Generate UUID' in page.inner_text('#view'),'Guide missing real variables')
+    page.goto(BASE+'/#setup');page.wait_for_timeout(400);check('Get Contents of URL' in page.inner_text('#view') and page.locator('.guide-img').count()>=2,'Guide missing illustrated steps')
     # Desktop at same route must not overflow.
     page.set_viewport_size({'width':1280,'height':900});page.goto(BASE+'/#home');page.wait_for_timeout(600);page.screenshot(path=str(OUT/'09-desktop.png'),full_page=True)
     check(not page.evaluate('document.documentElement.scrollWidth > innerWidth+1'),'Desktop overflows')
     # Sign out clears cache, unauthenticated API fails, refresh stays locked.
-    page.goto(BASE+'/#settings');page.wait_for_timeout(500);page.click('[data-action="logout"]');page.wait_for_selector('#owner-password');
+    page.goto(BASE+'/#settings');page.wait_for_timeout(500);page.focus('[data-action="logout"]');page.keyboard.press('Enter');page.wait_for_selector('#owner-password');
     check(not page.locator('.tabs:visible').count(),'Tabs visible logged out');check(not page.evaluate("localStorage.getItem('tally:state:v1')"),'Logout left ledger cache')
     r=ctx.request.get(BASE+'/api/state');check(r.status==401,'Logged-out request read ledger')
     check(not errors,'Browser JS errors: '+str(errors))

@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f2f0e9">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" href="/favicon.png">
-<link rel="preload" href="/newsreader-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/boot.js"></script>
 </head>
@@ -21,7 +23,7 @@
 <div class="app" id="app">
   <header class="top">
     <h1 class="brand"><img src="/icon.svg" alt="" width="26" height="26">Tally</h1>
-    <div class="sync" id="sync" role="status" aria-live="polite"></div>
+    <div class="top-r"><div class="sync" id="sync" role="status" aria-live="polite"></div><label class="icon-btn theme-pick" id="theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"></svg><select aria-label="Appearance"><option value="auto">Auto (match iPhone)</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div>
   </header>
 
   <main id="view" tabindex="-1"></main>

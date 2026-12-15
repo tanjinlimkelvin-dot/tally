@@ -1,6 +1,6 @@
 // App shell offline cache. Financial data (/api/*) is never cached here; the app keeps its own last-known state.
-const CACHE = 'tally-cloud-v1';
-const SHELL = ['/', '/app.css', '/app.js', '/boot.js', '/auth.js', '/cloud.js', '/core.js', '/views.js', '/icons.js', '/icon.svg', '/favicon.png',
+const CACHE = 'tally-cloud-v2';
+const SHELL = ['/', '/app.css', '/app.js', '/boot.js', '/auth.js', '/cloud.js', '/core.js', '/views.js', '/icons.js', '/theme.js', '/icon.svg', '/favicon.png',
   '/manifest.webmanifest', '/guide.html', '/guide.css', '/illustrations/variables.svg', '/illustrations/post-json.svg', '/newsreader-latin-600-normal.woff2', '/jetbrains-mono-latin-500-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()

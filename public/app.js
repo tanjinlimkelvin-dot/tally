@@ -8,7 +8,7 @@ import { cloudSettings, setupGuide, cloudActions, recoverArchive } from './cloud
 const $ = s => document.querySelector(s);
 const view = $('#view');
 const LS = { state: 'tally:state:v1', outbox: 'tally:outbox:v1' };
-const S = { entries: [], server: [], categories: [], labels: {}, month: C.todayKey().slice(0, 7), filter: 'all', q: '',
+const S = { entries: [], server: [], categories: [], labels: {}, month: C.todayKey().slice(0, 7), filter: 'all', q: '', source: '', day: '', period: 'month', sort: localStorage.getItem('tally:sort') || 'new',
   statsKind: 'expense', ingest: {}, quick: [], online: true, loaded: false, error: '', budgets: {},
   tokens: null, newToken: null };
 let cached = read(LS.state, null);
@@ -110,6 +110,7 @@ function render() {
   view.innerHTML = VIEWS[t](S);
   V.applyMetrics(view);
   if (t === 'settings') loadTokens();
+  if (t === 'home') V.inspectDay(view, S.month);
   if (t === 'trash' && !S.trashLoading && !S.trash) loadTrash();
 
 }
@@ -367,7 +368,15 @@ async function saveBudget(input) {
   } catch (err) { toast(err.message); }
 }
 
+function resetList() {
+  Object.assign(S, { filter: 'all', q: '', source: '', day: '', period: 'month' });
+  if ($('#q')) $('#q').value = '';
+}
 const ACTIONS = {
+  ...cloudActions(S, {api, toast, render, refresh, copy, logout}),
+  'reset-list': () => { resetList(); if (tab() === 'list') renderListBody(); },
+  'open-day': el => { resetList(); S.day = el.dataset.date; S.period = 'month'; },
+  'clear-date': () => { S.day = ''; renderListBody(); },
   ...cloudActions(S, {api, toast, render, refresh, copy, logout}),
   'missed-add':el=>ACTIONS['skipped-add'](el),
   'missed-dismiss':el=>ACTIONS['skipped-dismiss'](el),
@@ -382,7 +391,11 @@ const ACTIONS = {
     S.month = next; tab() === 'list' ? renderListBody() : render();
   },
   'pick-month': el => { S.month = el.dataset.m; render(); },
-  filter: el => { S.filter = el.dataset.f; S.q = ''; if (el.tagName !== 'A') renderListBody(); },
+  filter: el => {
+    if (el.tagName === 'A') resetList();
+    S.filter = el.dataset.f;
+    if (tab() === 'list') { renderListBody(); if (el.tagName === 'A') window.scrollTo(0, 0); }
+  },
   'stats-kind': el => { S.statsKind = el.dataset.k; render(); },
   sync: () => refresh({ loud: true }),
   copy: el => copy(el.dataset.copy),
@@ -440,12 +453,17 @@ document.addEventListener('click', ev => {
     ACTIONS[el.dataset.action](el);
   }
   const tabLink = ev.target.closest('.tabs a');
-  if (tabLink && tabLink.dataset.tab === 'list' && tab() !== 'list') { S.filter = 'all'; S.q = ''; }
+  if (tabLink && tabLink.dataset.tab === 'list' && tab() !== 'list') resetList();
 });
 $('#fab').addEventListener('click', () => ACTIONS.add());
 $('#scrim').addEventListener('click', closeSheet);
 view.addEventListener('input', ev => { if (ev.target.id === 'q') { S.q = ev.target.value; renderListBody(); } });
-view.addEventListener('change', ev => { if (ev.target.dataset.budget !== undefined) saveBudget(ev.target); });
+view.addEventListener('change', ev => {
+  if (ev.target.dataset.budget !== undefined) saveBudget(ev.target);
+  if (ev.target.id === 'period') { S.period = ev.target.value; renderListBody(); }
+  if (ev.target.id === 'entry-source') { S.source = ev.target.value; renderListBody(); }
+  if (ev.target.id === 'list-sort') { S.sort = ev.target.value; localStorage.setItem('tally:sort', S.sort); renderListBody(); window.scrollTo(0, 0); }
+});
 $('#sheet').addEventListener('toggle', ev => {
   if (ev.target.id !== 'hist-box' || !draft) return;
   draft.histOpen = ev.target.open;
@@ -485,7 +503,7 @@ document.addEventListener('keydown', ev => {
   }
 });
 window.addEventListener('hashchange', () => { if (draft) closeSheet(); clearTimeout(toastTimer); $('#toast').hidden = true; render(); window.scrollTo(0, 0); view.focus({ preventScroll: true }); });
-window.addEventListener('online', () => refresh());
+window.addEventListener('online', () => { refresh(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 
 let tokenLoad = false;
@@ -501,4 +519,4 @@ for (const a of document.querySelectorAll('.tabs a')) { const [ic, label] = TABS
 $('#fab').innerHTML = icon('plus');
 if (cached) { apply(cached); S.loaded = true; }
 render(); syncBadge(); refresh();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});

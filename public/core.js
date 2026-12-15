@@ -77,8 +77,36 @@ export function inMonth(entries, key) { return entries.filter(e => monthKey(e.oc
 /** Daily spend series for a month: [{day, cents}] incl. zero days, up to `uptoDay`. */
 export function dailySeries(entries, key, uptoDay = daysInMonth(key)) {
   const out = Array.from({ length: daysInMonth(key) }, (_, i) => ({ day: i + 1, cents: 0, future: i + 1 > uptoDay }));
-  for (const e of entries) if (e.kind === 'expense' && monthKey(e.occurred_at) === key) out[+e.occurred_at.slice(8, 10) - 1].cents += e.amount_cents;
+  for (const e of entries) if (e.kind === 'expense' && monthKey(e.occurred_at) === key) {
+    const d = out[+e.occurred_at.slice(8, 10) - 1]; d.cents += e.amount_cents;
+    if (e.source === 'recurring') d.fixed = (d.fixed || 0) + e.amount_cents;
+  }
   return out;
+}
+
+/** Bar heights (0–100) for the daily chart. A day whose recurring payment (car loan, rent) would dwarf
+ *  every other day is drawn off the scale (over: true) so day-to-day spending stays readable. */
+export function barScale(series) {
+  const live = series.filter(d => !d.future && d.cents);
+  if (!live.length) return series.map(d => ({ ...d, h: 0, over: false }));
+  const base = Math.max(1, ...live.map(d => d.cents - (d.fixed || 0)));
+  const over = d => (d.fixed || 0) > 0 && d.cents > base * 2;
+  const max = Math.max(1, ...live.filter(d => !over(d)).map(d => d.cents));
+  return series.map(d => ({ ...d, over: !d.future && over(d), h: d.future || !d.cents ? 0 : over(d) ? 100 : d.cents / max * 100 }));
+}
+
+/** First day anything was logged in Tally (created_at, so back-filled recurring/statement rows don't count). */
+export function trackingSince(entries) {
+  let min = '';
+  for (const e of entries) { const c = (e.created_at || '').slice(0, 10); if (c && (!min || c < min)) min = c; }
+  return min;
+}
+
+/** Bank feeds send SHOUTING NAMES; show them in normal case. Short tokens (ABC, KFC, 7E) stay as they are. */
+const KEEP_CAPS = new Set(['SDN', 'BHD', 'KFC', 'ABC', 'TNG', 'DHL', 'KLCC', 'MRT', 'LRT', 'IKEA', 'H&M', 'UOB', 'RHB', 'CIMB', 'HSBC', 'AIA']);
+export function displayMerchant(name) {
+  if (!name || name !== name.toUpperCase() || !/[A-Z]{4}/.test(name)) return name;
+  return name.split(' ').map(w => w.length <= 2 || KEEP_CAPS.has(w) || /\d|^[^A-Z]/.test(w) ? w : w[0] + w.slice(1).toLowerCase()).join(' ');
 }
 
 /** Category breakdown (expense only), sorted desc, with share of total. */
@@ -104,6 +132,21 @@ export function topMerchants(entries, n = 5) {
 export function monthToDate(entries, key, dayN) {
   return entries.filter(e => e.kind === 'expense' && monthKey(e.occurred_at) === key && +e.occurred_at.slice(8, 10) <= dayN)
     .reduce((a, e) => a + e.amount_cents, 0);
+}
+
+/** Activity list orders. Date orders keep the day headers; the others are one flat list. */
+export const SORTS = { new: 'Newest', old: 'Oldest', big: 'Amount: high', small: 'Amount: low', az: 'Merchant A–Z' };
+export const sortIsByDay = by => by === 'new' || by === 'old' || !(by in SORTS);
+export function sortEntries(entries, by = 'new') {
+  const newest = (a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id - a.id;
+  const name = e => (e.merchant || '').trim().toLowerCase();
+  const cmp = {
+    old: (a, b) => -newest(a, b),
+    big: (a, b) => b.amount_cents - a.amount_cents || newest(a, b),
+    small: (a, b) => a.amount_cents - b.amount_cents || newest(a, b),
+    az: (a, b) => (!name(a)) - (!name(b)) || name(a).localeCompare(name(b), 'en', { sensitivity: 'base', numeric: true }) || newest(a, b),
+  }[by] || newest;
+  return [...entries].sort(cmp);
 }
 
 /** Group entries by day, newest first: [{day, entries, spend, income}]. */

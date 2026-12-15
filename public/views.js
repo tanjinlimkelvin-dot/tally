@@ -45,14 +45,31 @@ export function rowHTML(e, S) {
   const amt = e.amount_cents === 0 ? '<span class="a missing">Add amount</span>'
     : `<span class="a${''}">${signed(e)}</span>`;
   return `<button type="button" class="row${e.pending ? ' pending' : ''}" data-action="open" data-id="${e.id ?? ''}">
-    <span class="ic">${catIc(S, e.category)}</span>
-    <span class="t"><span class="m">${esc(e.merchant || label)}</span><span class="s">${bits.join('')}</span></span>${amt}</button>`;
+    <span class="ic" data-category="${esc(e.category)}">${catIc(S, e.category)}</span>
+    <span class="t"><span class="m">${esc(C.displayMerchant(e.merchant) || label)}</span><span class="s">${bits.join('')}</span></span>${amt}</button>`;
 }
 
-function daysHTML(entries, S, today) {
-  return C.groupByDay(entries).map(g => `<section class="day">
-    <div class="day-h"><b>${C.dayLabel(g.day, today)}</b><span class="num">${g.spend ? C.fmt(g.spend) : ''}</span></div>
-    <div class="panel rows">${g.entries.map(e => rowHTML(e, S)).join('')}</div></section>`).join('');
+function daysHTML(entries, S, today, oldestFirst = false, showExcluded = false) {
+  const days = C.groupByDay(entries);
+  if (oldestFirst) days.reverse().forEach(g => g.entries.reverse());
+  return days.map(g => {
+    const subtotal = showExcluded ? g.spend : C.totals(C.counted(g.entries, S.excluded)).spend;
+    return `<section class="day">
+    <div class="day-h"><b>${C.dayLabel(g.day, today)}</b><span class="num">${subtotal ? C.fmt(subtotal) : ''}</span></div>
+    <div class="panel rows">${g.entries.map(e => rowHTML(e, S)).join('')}</div></section>`;
+  }).join('');
+}
+
+// Activity list: date orders keep the day headers, amount / merchant orders are one list with the day on each row
+function sortedHTML(entries, S, today, onlyEx) {
+  const by = S.sort in C.SORTS ? S.sort : 'new';
+  if (C.sortIsByDay(by)) return daysHTML(entries, S, today, by === 'old', onlyEx);
+  return `<section class="day"><div class="panel rows">${C.sortEntries(entries, by).map(e => rowHTML(e, S, true)).join('')}</div></section>`;
+}
+function sortPick(S) {
+  const by = S.sort in C.SORTS ? S.sort : 'new';
+  return `<label class="sort-pick">${icon('sort')}<span class="sr">Sort by</span><select id="list-sort">${Object.entries(C.SORTS)
+    .map(([k, v]) => `<option value="${k}"${k === by ? ' selected' : ''}>${v}</option>`).join('')}</select>${icon('down')}</label>`;
 }
 
 function monthHead(S, today, title) {
@@ -63,7 +80,7 @@ function monthHead(S, today, title) {
 
 function catRow(c, S) {
   return `<a class="cat-row" href="#list" data-action="filter" data-f="${c.category}">
-    <span class="ic">${catIc(S, c.category)}</span>
+    <span class="ic" data-category="${esc(c.category)}">${catIc(S, c.category)}</span>
     <span class="name">${esc(S.labels[c.category] || c.category)} <span class="pct">${Math.round(c.share * 100)}%</span></span>
     <span class="amt">${C.fmt(c.cents)}</span><span class="meter"><i data-w="${(c.share * 100).toFixed(1)}"></i></span></a>`;
 }
@@ -129,33 +146,58 @@ export function home(S) {
   const exCents = C.totals(all).spend - t.spend;
   const dayN = isCur ? +today.slice(8, 10) : C.daysInMonth(key);
   const series = C.dailySeries(month, key, dayN);
-  const max = Math.max(1, ...series.map(d => d.cents));
-  const prev = C.monthToDate(C.counted(S.entries, S.excluded), C.shiftMonth(key, -1), dayN);
+  const prevKey = C.shiftMonth(key, -1);
+  const prev = C.monthToDate(C.counted(S.entries, S.excluded), prevKey, isCur ? dayN : C.daysInMonth(prevKey));
   let delta = '';
-  if (prev > 0 && t.spend > 0) {
+  const since = C.trackingSince(S.entries), prevStart = C.shiftMonth(key, -1) + '-01';
+  if (since && since > prevStart && t.spend > 0) {
+    delta = isCur ? `<span class="delta quiet">Tracking since ${C.dayLabel(since, today)}</span>` : '';
+  } else if (prev > 0 && t.spend > 0) {
+    const span = isCur ? (dayN === 1 ? '1 ' : `1–${Math.min(dayN, C.daysInMonth(prevKey))} `) : '';
     const p = Math.round((t.spend - prev) / prev * 100);
-    delta = Math.abs(p) < 5 ? '<span class="delta">Same pace as last month</span>'
-      : `<span class="delta ${p >= 15 ? 'up' : p <= -5 ? 'down' : ''}">${Math.abs(p)}% ${p > 0 ? 'more' : 'less'} than last month</span>`;
+    const change = p === 0 ? '≈ Same' : `${Math.abs(p)}% ${p > 0 ? 'more' : 'less'}`;
+    delta = `<span class="delta ${p >= 15 ? 'up' : p <= -5 ? 'down' : ''}">${change} vs ${span}${C.monthShort(prevKey)}</span>`;
   }
-  const bars = series.map(d => `<span class="${d.future ? 'future' : d.cents ? '' : 'zero'}${isCur && d.day === dayN ? ' today' : ''}" data-h="${d.future || !d.cents ? 3 : Math.max(5, d.cents / max * 100).toFixed(1)}"></span>`).join('');
-  const cats = C.byCategory(month).slice(0, 5);
-  const recent = [...all].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).slice(0, 6);
-  return `${monthHead(S, today)}
+  const scaled = C.barScale(series), anyOver = scaled.some(d => d.over);
+  const bars = scaled.map(d => `<span data-cents="${d.cents}" class="${d.future ? 'future' : d.cents ? '' : 'zero'}${d.over ? ' over' : ''}${isCur && d.day === dayN ? ' today' : ''}" data-h="${d.future || !d.cents ? 3 : Math.max(5, d.h).toFixed(1)}"></span>`).join('');
+  const recent = [...all].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  return `<div class="dashboard"><div class="dashboard-main">${monthHead(S, today)}
   <section class="panel hero" aria-label="${C.monthLabel(key, today)} overview">
-    <div class="label">${exCents ? (isCur ? 'Day-to-day this month' : 'Day-to-day in ' + C.monthLabel(key, today)) : (isCur ? 'Spent this month' : 'Spent in ' + C.monthLabel(key, today))}</div>
+    <div class="label"><span>${isCur ? 'Spent this month' : 'Spent in ' + C.monthLabel(key, today)}</span><a href="#stats">Stats${icon('right')}</a></div>
     <div class="big"><small>RM</small>${C.fmt(t.spend, { symbol: false })}</div>
     <div class="facts"><span>Daily avg <b>${C.fmt(Math.round(t.spend / dayN))}</b></span>${delta}</div>
-    ${exCents ? `<div class="split" aria-label="Totals"><span>Not counted <b>${C.fmt(exCents)}</b></span><span>All spending <b>${C.fmt(t.spend + exCents)}</b></span></div>` : ''}
-    <div class="bars" aria-hidden="true">${bars}</div>
+    ${exCents ? `<div class="split not-counted" aria-label="Totals"><span>Not counted in totals <b>${C.fmt(exCents)}</b></span><span>All spending <b>${C.fmt(t.spend + exCents)}</b></span></div>` : ''}
+    <div class="day-plot"><div class="bars" aria-hidden="true">${bars}</div>
+      <input type="range" id="spend-day" aria-label="Spending day" min="1" max="${dayN}" value="${dayN}"></div>
     <div class="bars-axis" aria-hidden="true">${series.map(d => `<span>${[1, 15, series.length].includes(d.day) ? String(d.day) : ''}</span>`).join('')}</div>
+    ${anyOver ? '<div class="bars-note">Striped bar includes a large recurring payment</div>' : ''}
+    <a href="#list" data-action="open-day" id="day-readout"><span></span><b></b>${icon('right')}</a>
   </section>
   ${isCur ? budgetCard(S, month, dayN) : ''}
   ${reviewCard(S)}
-  ${missedCard(S)}
-  ${cats.length ? `<section class="section"><div class="section-h"><h2>Where it went</h2><a class="more" href="#stats">Stats${icon('right')}</a></div>
-    <div class="panel cats">${cats.map(c => catRow(c, S)).join('')}</div>${notCounted(S, all)}</section>` : notCounted(S, all)}
-  <section class="section"><div class="section-h"><h2>Recent</h2>${recent.length ? `<a class="more" href="#list">See all${icon('right')}</a>` : ''}</div>
-    ${recent.length ? daysHTML(recent, S, today) : `<div class="panel empty"><p>${isCur ? 'Nothing logged this month yet' : 'Nothing logged this month'}</p></div>`}</section>`;
+  ${missedCard(S)}</div>
+  <section class="section"><div class="section-h"><h2>${isCur ? 'This month' : C.monthLabel(key, today)}</h2>${recent.length ? `<a class="more" data-action="reset-list" href="#list">Filter${icon('right')}</a>` : ''}</div>
+    ${recent.length ? daysHTML(recent, S, today) : `<div class="panel empty"><p>${isCur ? 'Nothing logged this month yet' : 'Nothing logged this month'}</p></div>`}</section></div>`;
+}
+
+export function inspectDay(root, month) {
+  const input = root.querySelector('#spend-day');
+  if (!input) return;
+  const bars = root.querySelectorAll('.bars span'), link = root.querySelector('#day-readout');
+  input.style.width = `calc((100% + 2px) * ${+input.max / bars.length} - 2px)`;
+  input.style.setProperty('--cell', `${100 / +input.max}%`);
+  input.oninput = () => {
+    const day = +input.value;
+    const date = `${month}-${String(day).padStart(2,'0')}`, bar = bars[day - 1];
+    root.querySelector('.bars .picked')?.classList.remove('picked');
+    bar.classList.add('picked');
+    const label = C.dayLabel(date, C.todayKey()), amount = C.fmt(+bar.dataset.cents);
+    link.dataset.date = date;
+    link.querySelector('span').textContent = label;
+    link.querySelector('b').textContent = amount;
+    input.setAttribute('aria-valuetext', `${label}, ${amount}`);
+  };
+  input.oninput();
 }
 
 export function list(S) {
@@ -165,24 +207,41 @@ export function list(S) {
 }
 
 export function listBody(S) {
-  const today = C.todayKey(), q = S.q.trim(), allTime = !!q || S.filter === 'review';
+  const today = C.todayKey(), q = S.q.trim();
+  const allTime = !S.day && S.period === 'all';
   let scope = allTime ? S.entries : C.inMonth(S.entries, S.month);
+  if (S.day) scope = scope.filter(e => C.dayKey(e.occurred_at) === S.day);
+  if (S.source) scope = scope.filter(e => (e.source || 'manual') === S.source);
+  const reviewN = scope.filter(e => e.needs_review).length;
   if (S.filter === 'review') scope = scope.filter(e => e.needs_review);
   else if (S.filter !== 'all') scope = scope.filter(e => e.category === S.filter);
   const shown = scope.filter(e => C.matches(e, q, S.labels));
   const onlyEx = S.filter !== 'all' && S.filter !== 'review' && S.excluded && S.excluded.has(S.filter);
   const t = C.totals(onlyEx ? shown : C.counted(shown, S.excluded)), skipped = onlyEx ? 0 : shown.length - C.counted(shown, S.excluded).length;
-  const reviewN = S.entries.filter(e => e.needs_review).length;
-  const catKeys = C.byCategory(C.inMonth(S.entries, S.month)).map(c => c.category);
+  const catKeys = C.byCategory(allTime ? S.entries : C.inMonth(S.entries, S.month)).map(c => c.category);
   if (!['all', 'review', ...catKeys].includes(S.filter)) catKeys.unshift(S.filter);
   const chip = (f, label, mark) => `<button type="button" class="chip" data-action="filter" data-f="${f}" aria-pressed="${S.filter === f}">${mark || ''}${label}</button>`;
-  const chips = [chip('all', 'All'), reviewN ? chip('review', `Review ${reviewN}`, icon('alert')) : '', ...catKeys.map(c => chip(c, esc(S.labels[c] || c), catIc(S, c)))].join('');
-  const head = allTime ? `<div class="month"><h2>${S.filter === 'review' ? 'To review' : 'Results'}</h2></div>` : monthHead(S, today);
-  const body = shown.length ? daysHTML(shown, S, today)
+  const chips = [chip('all', 'All'), reviewN || S.filter === 'review' ? chip('review', `Review ${reviewN}`, icon('alert')) : '', ...catKeys.map(c => chip(c, esc(S.labels[c] || c), catIc(S, c)))].join('');
+  const head = S.day ? `<div class="month"><h2>${C.dayLabel(S.day, today)}</h2><button type="button" class="btn ghost sm" data-action="clear-date">Clear date</button></div>`
+    : allTime ? `<div class="month"><h2>${S.filter === 'review' ? 'To review' : 'All months'}</h2></div>` : monthHead(S, today);
+  const sources = [...new Set(S.entries.map(e => e.source || 'manual'))];
+  if (S.source && !sources.includes(S.source)) sources.push(S.source);
+  const controls = `<div class="activity-tools">
+    ${S.day ? '' : `<label><select aria-label="Search period" id="period"><option value="month"${allTime ? '' : ' selected'}>${C.monthLabel(S.month, today)}</option><option value="all"${allTime ? ' selected' : ''}>All months</option></select>${icon('down')}</label>`}
+    <label><select aria-label="Entry source" id="entry-source"><option value="">All sources</option>${sources.map(s => `<option value="${esc(s)}"${s === S.source ? ' selected' : ''}>${esc(srcName({source:s}))}</option>`).join('')}</select>${icon('down')}</label>
+    ${q || S.day || S.source || S.filter !== 'all' || allTime ? `<button type="button" aria-label="Reset filters" data-action="reset-list">Reset</button>` : ''}</div>`;
+  // "Where it went" (moved here from Overview): the month's top categories; tapping one filters the list below
+  let where = '';
+  if (!allTime && !S.day && !S.source && !q && S.filter === 'all') {
+    const all = C.inMonth(S.entries, S.month), cats = C.byCategory(C.counted(all, S.excluded)).slice(0, 5);
+    where = cats.length ? `<section class="section where"><div class="section-h"><h2>Where it went</h2><a class="more" href="#stats">Stats${icon('right')}</a></div>
+      <div class="panel cats">${cats.map(c => catRow(c, S)).join('')}</div>${notCounted(S, all)}</section>` : notCounted(S, all);
+  }
+  const body = shown.length ? sortedHTML(shown, S, today, onlyEx)
     : `<div class="empty">${icon(q ? 'search' : S.filter === 'review' ? 'check' : 'list')}<h3>${q ? 'No matches' : S.filter === 'review' ? 'All caught up' : 'Nothing here'}</h3>
-       <p>${q ? 'Try another word — amounts work too, e.g. 12.50' : S.filter === 'review' ? 'Apple Pay entries that need a look will show up here' : 'No entries in this category this month'}</p></div>`;
-  return `${head}<div class="chips" role="group" aria-label="Filter">${chips}</div>
-    <div class="list-sum"><span>${shown.length} ${shown.length === 1 ? 'entry' : 'entries'}</span><span class="num">${onlyEx ? 'Not counted · ' : ''}Spent ${C.fmt(t.spend)}${skipped ? `<small> excl. ${skipped} not counted</small>` : ''}</span></div>${body}`;
+       <p>${q ? 'Try another word — amounts work too, e.g. 12.50' : S.filter === 'review' ? 'Apple Pay entries that need a look will show up here' : 'No entries for these filters'}</p></div>`;
+  return `${head}${controls}${where}<div class="chips" role="group" aria-label="Filter">${chips}</div>
+    <div class="list-sum"><span class="ls-l"><span>${shown.length} ${shown.length === 1 ? 'entry' : 'entries'}</span>${shown.length > 1 ? sortPick(S) : ''}</span><span class="num">${onlyEx ? 'Not counted · ' : ''}Spent ${C.fmt(t.spend)}${skipped ? `<small> excl. ${skipped} not counted</small>` : ''}</span></div>${body}`;
 }
 
 export function stats(S) {
@@ -217,7 +276,7 @@ export function inbox(S) {
   const sec = (title, lead, body, bulk = '') => `<section class="section"><div class="section-h"><h2>${title}</h2>${bulk}</div>${lead ? `<p class="note ib-lead">${lead}</p>` : ''}<div class="panel rows ib">${body}</div></section>`;
   const twin = e => {
     const o = byId[e.twin]; if (!o) return '';
-    return `<div class="twin">${icon('repeat')}<span>Same as <b>${esc(o.merchant || S.labels[o.category] || 'an entry')}</b> · <span class="nw">${C.fmt(o.amount_cents)} ·</span> <span class="nw">${C.dayLabel(o.occurred_at.slice(0, 10), C.todayKey())} ${C.timeOf(o.occurred_at)} ·</span> <span class="nw">${srcName(o)}</span></span></div>
+    return `<div class="twin">${icon('repeat')}<span>Same as <b>${esc(o.merchant || S.labels[o.category] || 'an entry')}</b> · <span class="nw">${C.fmt(o.amount_cents)} ·</span> <span class="nw">${C.dayLabel(o.occurred_at.slice(0, 10), C.todayKey())} ${C.timeOf(o.occurred_at)} ·</span> <span class="nw">${esc(srcName(o))}</span></span></div>
       <div class="ib-a twin-a"><span class="lbl">Keep</span><button type="button" class="btn primary sm" data-action="merge" data-keep="${o.id}" data-drop="${e.id}">${esc(srcName(o))}</button>
       <button type="button" class="btn ghost sm" data-action="merge" data-keep="${e.id}" data-drop="${o.id}">${esc(srcName(e))}</button>
       <button type="button" class="btn ghost sm" data-action="ib-confirm" data-id="${e.id}">Both real</button></div>`;
@@ -231,7 +290,7 @@ export function inbox(S) {
       `<button type="button" class="more" data-action="ib-confirm-all">Confirm ${g.check.length > 1 ? `all ${g.check.length}` : ''}</button>`),
   ].filter(Boolean).join('') + missedCard(S);
 }
-const srcName = e => ({ applepay: 'Apple Pay', tng: 'TNG', bank: 'Card SMS', recurring: 'Recurring', statement: 'Statement' }[e.source] || 'Manual');
+const srcName = e => ({ applepay: 'Apple Pay', tng: 'TNG', bank: 'Card SMS', recurring: 'Recurring', statement: 'Statement', manual: 'Manual', siri: 'Siri', quick: 'Shortcut' }[e.source] || e.source || 'Manual');
 
 export function trash(S) {
   const T = S.trash;
@@ -242,7 +301,7 @@ export function trash(S) {
   return head + `<div class="panel rows">${T.map(e => `<div class="tr-row">
       <span class="ic">${catIc(S, e.category)}</span>
       <span class="t"><span class="m">${esc(e.merchant || S.labels[e.category] || 'Entry')}</span>
-        <span class="s"><span>${C.dayLabel(e.occurred_at.slice(0, 10), today)}</span><span>${srcName(e)}</span><span>deleted ${relTime(e.deleted_at)}</span></span>
+        <span class="s"><span>${C.dayLabel(e.occurred_at.slice(0, 10), today)}</span><span>${esc(srcName(e))}</span><span>deleted ${relTime(e.deleted_at)}</span></span>
         ${e.why ? `<span class="why">${esc(e.why)}</span>` : ''}</span>
       <span class="a">${e.amount_cents ? C.fmt(e.amount_cents) : '—'}</span>
       <button type="button" class="btn ghost sm" data-action="trash-restore" data-id="${e.id}">${icon('undo')}Restore</button></div>`).join('')}</div>`;
@@ -354,7 +413,7 @@ export function budgetInputs(S) {
   return [row('_total', 'Total per month', icon('chart')), ...S.categories.map(c => row(c.key, c.label, catIc(S, c.key)))].join('');
 }
 
-const SHORT = { Subscriptions: 'Subs', 'Food & drinks': 'Food', Entertainment: 'Fun', Education: 'Study' };
+const SHORT = { Subscriptions: 'Subs' }; // fit the 5-across picker
 export function catButtons(S, cats, selected) {
   const btns = cats.map(c => `<button type="button" data-action="cat" data-c="${c.key}" aria-pressed="${c.key === selected}" aria-label="${esc(c.label)}"><span class="ic">${catIc(S, c.key)}</span><span class="cl">${esc(SHORT[c.label] || c.label)}</span></button>`);
   if (btns.length <= 10) return `<div class="cat-page">${btns.join('')}</div>`;
